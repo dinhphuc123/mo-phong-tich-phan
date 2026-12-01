@@ -6,15 +6,19 @@ import {
   Code2,
   Copy,
   Download,
+  GraduationCap,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Presentation,
   Share2,
   Sun,
+  Wrench,
   X,
 } from 'lucide-react';
+import { IntegralCoursePanel } from './components/IntegralCoursePanel';
 import { IntegralHUD } from './components/IntegralHUD';
+import { INTEGRAL_STATIONS } from './data/integralCourseware';
 import {
   computeIntegralState,
   INTEGRAL_PRESETS,
@@ -64,10 +68,28 @@ function loadParamsFromURL(): IntegralParams {
   }
 }
 
-export function IntegralLabApp({ onBackToPortal }: { onBackToPortal?: () => void }) {
+export function IntegralLabApp({
+  onBackToPortal,
+  initialMode,
+}: {
+  onBackToPortal?: () => void;
+  initialMode?: 'sandbox' | 'learn';
+}) {
+  const startMode: 'sandbox' | 'learn' = useMemo(() => {
+    if (initialMode) return initialMode;
+    const sp = new URLSearchParams(window.location.search);
+    return sp.get('mode') === 'learn' ? 'learn' : 'sandbox';
+  }, [initialMode]);
+
+  const [labMode, setLabMode] = useState<'sandbox' | 'learn'>(startMode);
+  const [stationIdx, setStationIdx] = useState(0);
   const [theme, setTheme] = useState<'dark' | 'light'>('light');
   const [presentationMode, setPresentationMode] = useState(false);
-  const [params, setParams] = useState<IntegralParams>(loadParamsFromURL);
+  const [params, setParams] = useState<IntegralParams>(() =>
+    startMode === 'learn'
+      ? structuredClone(INTEGRAL_STATIONS[0].initialParams)
+      : loadParamsFromURL(),
+  );
   const [isPlaying, setIsPlaying] = useState(false);
   const [cameraPreset, setCameraPreset] = useState<IntegralCameraPreset>('iso');
   const [isCollapsed, setIsCollapsed] = useState(false);
@@ -166,6 +188,25 @@ export function IntegralLabApp({ onBackToPortal }: { onBackToPortal?: () => void
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [params.n]);
 
+  const loadStation = (idx: number) => {
+    const st = INTEGRAL_STATIONS[idx] ?? INTEGRAL_STATIONS[0];
+    setIsPlaying(false);
+    setStationIdx(idx);
+    setParams(structuredClone(st.initialParams));
+    setCameraPreset('iso');
+    sceneRef.current?.setCameraPreset('iso');
+  };
+
+  const switchMode = (next: 'sandbox' | 'learn') => {
+    setIsPlaying(false);
+    setLabMode(next);
+    if (next === 'learn') {
+      loadStation(stationIdx);
+    } else {
+      setParams(INITIAL_PARAMS);
+    }
+  };
+
   const handleCopyPython = () => {
     navigator.clipboard.writeText(PYTHON_INTEGRAL_CODE);
     setCopied(true);
@@ -257,10 +298,41 @@ export function IntegralLabApp({ onBackToPortal }: { onBackToPortal?: () => void
             ∫
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-sm font-bold tracking-tight">Phòng thí nghiệm Tích phân 3D</span>
-            <span className="hidden sm:inline-block rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-400 border border-sky-500/25">
-              Toán 12 THPT
+            <span className="hidden md:inline text-sm font-bold tracking-tight">
+              Tích phân 3D
             </span>
+            <div
+              className={`flex items-center rounded-xl border p-0.5 ${
+                isLight ? 'border-slate-200 bg-slate-100' : 'border-slate-800 bg-slate-900'
+              }`}
+            >
+              <button
+                onClick={() => switchMode('learn')}
+                className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                  labMode === 'learn'
+                    ? 'bg-sky-600 text-white shadow-sm'
+                    : isLight
+                      ? 'text-slate-600 hover:text-slate-900'
+                      : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <GraduationCap className="h-3.5 w-3.5" />
+                Bài học Tương tác
+              </button>
+              <button
+                onClick={() => switchMode('sandbox')}
+                className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                  labMode === 'sandbox'
+                    ? 'bg-sky-600 text-white shadow-sm'
+                    : isLight
+                      ? 'text-slate-600 hover:text-slate-900'
+                      : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Wrench className="h-3.5 w-3.5" />
+                Studio Tự do
+              </button>
+            </div>
           </div>
         </div>
 
@@ -336,6 +408,26 @@ export function IntegralLabApp({ onBackToPortal }: { onBackToPortal?: () => void
 
       <div ref={mountRef} className="h-full w-full pt-13" />
 
+      {labMode === 'learn' && (
+        <IntegralCoursePanel
+          stationIdx={stationIdx}
+          params={params}
+          frameState={frameState}
+          theme={theme}
+          isCollapsed={isCollapsed}
+          onSelectStation={loadStation}
+          onResetStationScene={() => loadStation(stationIdx)}
+          onChangeParams={(next) => setParams((prev) => ({ ...prev, ...next }))}
+          onTriggerPlay={() => {
+            if (params.showSolid && params.revolveAngle >= 360) {
+              setParams((prev) => ({ ...prev, revolveAngle: 0 }));
+            }
+            setIsPlaying(true);
+          }}
+          onSwitchToSandbox={() => switchMode('sandbox')}
+        />
+      )}
+
           <IntegralHUD
             frameState={frameState}
             labels={labels}
@@ -343,6 +435,7 @@ export function IntegralLabApp({ onBackToPortal }: { onBackToPortal?: () => void
             isPlaying={isPlaying}
             cameraPreset={cameraPreset}
             isCollapsed={isCollapsed}
+            hideSidebar={labMode === 'learn'}
             theme={theme}
             presentationMode={presentationMode}
             onTogglePlay={() => {

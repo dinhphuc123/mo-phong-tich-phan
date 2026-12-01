@@ -28,6 +28,7 @@ interface IntegralHUDProps {
   isPlaying: boolean;
   cameraPreset: IntegralCameraPreset;
   isCollapsed: boolean;
+  hideSidebar?: boolean;
   theme: 'dark' | 'light';
   presentationMode: boolean;
   onTogglePlay: () => void;
@@ -43,6 +44,7 @@ export const IntegralHUD: React.FC<IntegralHUDProps> = ({
   isPlaying,
   cameraPreset,
   isCollapsed,
+  hideSidebar = false,
   theme,
   presentationMode,
   onTogglePlay,
@@ -185,6 +187,7 @@ export const IntegralHUD: React.FC<IntegralHUDProps> = ({
       )}
 
       {/* Left Inspector Sidebar (Desmos / GeoGebra style) */}
+      {!hideSidebar && (
       <aside
         className={`fixed left-0 top-13 bottom-0 z-20 w-80 border-r backdrop-blur-xl transition-transform duration-200 overflow-y-auto p-3.5 space-y-3 ${panelBg} ${
           isCollapsed ? '-translate-x-full' : 'translate-x-0'
@@ -477,6 +480,7 @@ export const IntegralHUD: React.FC<IntegralHUDProps> = ({
           </div>
         </div>
       </aside>
+      )}
 
       {/* Floating Bottom Playback Pill */}
       <div

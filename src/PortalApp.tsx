@@ -14,7 +14,7 @@ import { IntegralLabApp } from './IntegralLabApp';
 import { OxyzLabView } from './components/OxyzLabView';
 import { MathTex } from './components/MathTex';
 
-type ActiveLab = 'portal' | 'integral' | 'oxyz' | 'oxyz_learn';
+type ActiveLab = 'portal' | 'integral' | 'integral_learn' | 'oxyz' | 'oxyz_learn';
 type GradeFilter = 'all' | '12' | '11' | '10';
 
 interface LabCardItem {
@@ -80,6 +80,9 @@ const LAB_ITEMS: LabCardItem[] = [
 
 function getInitialLab(): ActiveLab {
   const sp = new URLSearchParams(window.location.search);
+  if (sp.get('lab') === 'integral') {
+    return sp.get('mode') === 'learn' ? 'integral_learn' : 'integral';
+  }
   if (sp.has('fn') || sp.has('a') || sp.has('b')) return 'integral';
   if (sp.get('lab') === 'oxyz') {
     return sp.get('mode') === 'learn' ? 'oxyz_learn' : 'oxyz';
@@ -104,8 +107,13 @@ export function PortalApp() {
     });
   }, [gradeFilter, query]);
 
-  if (activeLab === 'integral') {
-    return <IntegralLabApp onBackToPortal={() => setActiveLab('portal')} />;
+  if (activeLab === 'integral' || activeLab === 'integral_learn') {
+    return (
+      <IntegralLabApp
+        onBackToPortal={() => setActiveLab('portal')}
+        initialMode={activeLab === 'integral_learn' ? 'learn' : 'sandbox'}
+      />
+    );
   }
   if (activeLab === 'oxyz' || activeLab === 'oxyz_learn') {
     return (
@@ -291,11 +299,11 @@ export function PortalApp() {
                         <span className={`inline-flex items-center gap-1.5 text-xs font-bold ${st.cta} group-hover:translate-x-1 transition-transform`}>
                           Mở Phòng thí nghiệm 3D <ArrowRight className="h-4 w-4" />
                         </span>
-                        {item.id === 'oxyz' && (
+                        {(item.id === 'integral' || item.id === 'oxyz') && (
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              setActiveLab('oxyz_learn');
+                              setActiveLab(item.id === 'integral' ? 'integral_learn' : 'oxyz_learn');
                             }}
                             className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-sky-500 transition"
                           >

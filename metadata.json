@@ -1,0 +1,6 @@
+{
+  "name": "Quantum Wavepacket 1D Lab",
+  "description": "Interactive 3D simulation of the 1D Time-Dependent Schrödinger Equation showing Gaussian wave packet propagation, phase evolution, and wave dispersion.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

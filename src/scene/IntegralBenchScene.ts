@@ -288,37 +288,53 @@ export class IntegralBenchScene {
       return Number.isFinite(v) ? Math.max(-6, Math.min(8, v)) : 0;
     };
 
-    // 1. Function curve y = f(x)
+    // 1. Helper to draw a cleanly clipped curve within y in [-3.4, 6.6] (no flat clamping kinks)
     const xStart = Math.min(-3.5, a - 1.2);
     const xEnd = Math.max(6.5, b + 1.2);
-    const curvePts: THREE.Vector3[] = [];
-    for (let i = 0; i <= 220; i++) {
-      const x = xStart + (i / 220) * (xEnd - xStart);
-      curvePts.push(new THREE.Vector3(x, safeY(evalFn, x), 0));
-    }
-    const curveGeo = new THREE.BufferGeometry().setFromPoints(curvePts);
-    const curveMat = new THREE.LineBasicMaterial({ color: 0x34d399, linewidth: 2 });
-    this.curveLine = new THREE.Line(curveGeo, curveMat);
-    this.dynamicGroup.add(this.curveLine);
+    const Y_MIN_CLIP = -3.4;
+    const Y_MAX_CLIP = 6.6;
+
+    const addClippedCurve = (fn: (x: number) => number, color: number) => {
+      const mat = new THREE.LineBasicMaterial({ color, linewidth: 2 });
+      let segment: THREE.Vector3[] = [];
+      const flush = () => {
+        if (segment.length >= 2) {
+          const geo = new THREE.BufferGeometry().setFromPoints(segment);
+          const line = new THREE.Line(geo, mat);
+          this.dynamicGroup.add(line);
+          if (!this.curveLine) this.curveLine = line;
+        }
+        segment = [];
+      };
+
+      const steps = 260;
+      for (let i = 0; i <= steps; i++) {
+        const x = xStart + (i / steps) * (xEnd - xStart);
+        const y = fn(x);
+        if (Number.isFinite(y) && y >= Y_MIN_CLIP && y <= Y_MAX_CLIP) {
+          segment.push(new THREE.Vector3(x, y, 0));
+        } else {
+          flush();
+        }
+      }
+      flush();
+    };
+
+    addClippedCurve(evalFn, 0x34d399);
 
     // 1b. Second curve y = g(x) if enabled
     if (enableG) {
-      const gPts: THREE.Vector3[] = [];
-      for (let i = 0; i <= 220; i++) {
-        const x = xStart + (i / 220) * (xEnd - xStart);
-        gPts.push(new THREE.Vector3(x, safeY(evalG, x), 0));
-      }
-      const gGeo = new THREE.BufferGeometry().setFromPoints(gPts);
-      const gMat = new THREE.LineBasicMaterial({ color: 0xc084fc, linewidth: 2 });
-      this.dynamicGroup.add(new THREE.Line(gGeo, gMat));
+      addClippedCurve(evalG, 0xc084fc);
 
       // Intersection spheres
       const dotGeo = new THREE.SphereGeometry(0.11, 16, 16);
       const dotMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
       intersections.forEach((pt) => {
-        const m = new THREE.Mesh(dotGeo, dotMat);
-        m.position.set(pt.x, Math.max(-6, Math.min(8, pt.y)), 0);
-        this.dynamicGroup.add(m);
+        if (pt.y >= Y_MIN_CLIP && pt.y <= Y_MAX_CLIP) {
+          const m = new THREE.Mesh(dotGeo, dotMat);
+          m.position.set(pt.x, pt.y, 0);
+          this.dynamicGroup.add(m);
+        }
       });
     }
 

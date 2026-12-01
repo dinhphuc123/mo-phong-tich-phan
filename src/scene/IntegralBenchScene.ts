@@ -107,37 +107,70 @@ export class IntegralBenchScene {
     this.scene.add(this.gridHelper);
 
     const axisGroup = new THREE.Group();
-    const axisColor = isLight ? 0x334155 : 0x94a3b8;
-    const zColor = isLight ? 0xcbd5e1 : 0x334155;
-    const xMat = new THREE.LineBasicMaterial({ color: axisColor });
-    const yMat = new THREE.LineBasicMaterial({ color: axisColor });
-    const zMat = new THREE.LineBasicMaterial({ color: zColor });
+    const mainAxisHex = isLight ? 0x0f172a : 0xe2e8f0;
+    const zAxisHex = isLight ? 0x94a3b8 : 0x475569;
+    const mainMat = new THREE.MeshBasicMaterial({ color: mainAxisHex });
+    const zMat = new THREE.MeshBasicMaterial({ color: zAxisHex, transparent: true, opacity: 0.65 });
 
-    const xGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(-6, 0, 0),
-      new THREE.Vector3(8, 0, 0),
-    ]);
-    const yGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(0, -4, 0),
-      new THREE.Vector3(0, 8, 0),
-    ]);
-    const zGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(0, 0, -5),
-      new THREE.Vector3(0, 0, 5),
-    ]);
+    // 1. Bold Ox axis (-5.5 -> 7.8) + 3D cone arrowhead
+    const xLen = 7.8 - (-5.5);
+    const xShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, xLen, 12), mainMat);
+    xShaft.rotation.z = -Math.PI / 2;
+    xShaft.position.set((-5.5 + 7.8) / 2, 0, 0);
+    axisGroup.add(xShaft);
 
-    axisGroup.add(new THREE.Line(xGeo, xMat));
-    axisGroup.add(new THREE.Line(yGeo, yMat));
-    axisGroup.add(new THREE.Line(zGeo, zMat));
+    const xCone = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.34, 16), mainMat);
+    xCone.rotation.z = -Math.PI / 2;
+    xCone.position.set(7.92, 0, 0);
+    axisGroup.add(xCone);
 
-    // 3D Axis Tick Numbers (Ox and Oy)
+    // 2. Bold Oy axis (-3.5 -> 6.8) + 3D cone arrowhead
+    const yLen = 6.8 - (-3.5);
+    const yShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, yLen, 12), mainMat);
+    yShaft.position.set(0, (-3.5 + 6.8) / 2, 0);
+    axisGroup.add(yShaft);
+
+    const yCone = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.34, 16), mainMat);
+    yCone.position.set(0, 6.92, 0);
+    axisGroup.add(yCone);
+
+    // 3. Subtle Oz axis (-4.5 -> 4.8) + smaller 3D cone arrowhead
+    const zLen = 4.8 - (-4.5);
+    const zShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, zLen, 10), zMat);
+    zShaft.rotation.x = Math.PI / 2;
+    zShaft.position.set(0, 0, (-4.5 + 4.8) / 2);
+    axisGroup.add(zShaft);
+
+    const zCone = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.24, 14), zMat);
+    zCone.rotation.x = Math.PI / 2;
+    zCone.position.set(0, 0, 4.9);
+    axisGroup.add(zCone);
+
+    // 4. Perpendicular short tick marks on Ox and Oy
+    const tickPts: THREE.Vector3[] = [];
+    for (let x = -4; x <= 7; x++) {
+      if (x === 0) continue;
+      tickPts.push(new THREE.Vector3(x, -0.09, 0), new THREE.Vector3(x, 0.09, 0));
+    }
+    for (let y = -3; y <= 6; y++) {
+      if (y === 0) continue;
+      tickPts.push(new THREE.Vector3(-0.09, y, 0), new THREE.Vector3(0.09, y, 0));
+    }
+    const tickGeo = new THREE.BufferGeometry().setFromPoints(tickPts);
+    const tickLineMat = new THREE.LineBasicMaterial({ color: mainAxisHex });
+    axisGroup.add(new THREE.LineSegments(tickGeo, tickLineMat));
+
+    // 5. Textbook Serif Italic Labels (O, x, y, z) & Tick Numbers
     const tickColor = isLight ? '#334155' : '#94a3b8';
-    const makeTickSprite = (text: string, color: string, scale = 0.42) => {
+    const labelColor = isLight ? '#0f172a' : '#f8fafc';
+    const zLabelColor = isLight ? '#64748b' : '#64748b';
+
+    const makeSprite = (text: string, color: string, font: string, scale = 0.42) => {
       const c = document.createElement('canvas');
       c.width = 96;
       c.height = 64;
       const ctx = c.getContext('2d')!;
-      ctx.font = 'bold 34px monospace';
+      ctx.font = font;
       ctx.fillStyle = color;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -151,22 +184,32 @@ export class IntegralBenchScene {
 
     for (let x = -4; x <= 7; x++) {
       if (x === 0) continue;
-      const sp = makeTickSprite(String(x), tickColor, 0.36);
-      sp.position.set(x, -0.32, 0);
+      const sp = makeSprite(String(x), tickColor, '600 30px "Times New Roman", Georgia, serif', 0.36);
+      sp.position.set(x, -0.34, 0);
       axisGroup.add(sp);
     }
     for (let y = -3; y <= 6; y++) {
       if (y === 0) continue;
-      const sp = makeTickSprite(String(y), tickColor, 0.36);
+      const sp = makeSprite(String(y), tickColor, '600 30px "Times New Roman", Georgia, serif', 0.36);
       sp.position.set(-0.36, y, 0);
       axisGroup.add(sp);
     }
-    const xLbl = makeTickSprite('x', isLight ? '#0f172a' : '#e2e8f0', 0.46);
-    xLbl.position.set(7.7, -0.35, 0);
+
+    const originLbl = makeSprite('O', labelColor, 'italic bold 36px "Times New Roman", Georgia, serif', 0.46);
+    originLbl.position.set(-0.28, -0.32, 0);
+    axisGroup.add(originLbl);
+
+    const xLbl = makeSprite('x', labelColor, 'italic bold 38px "Times New Roman", Georgia, serif', 0.5);
+    xLbl.position.set(8.2, -0.25, 0);
     axisGroup.add(xLbl);
-    const yLbl = makeTickSprite('y', isLight ? '#0f172a' : '#e2e8f0', 0.46);
-    yLbl.position.set(-0.4, 6.9, 0);
+
+    const yLbl = makeSprite('y', labelColor, 'italic bold 38px "Times New Roman", Georgia, serif', 0.5);
+    yLbl.position.set(-0.32, 7.22, 0);
     axisGroup.add(yLbl);
+
+    const zLbl = makeSprite('z', zLabelColor, 'italic bold 34px "Times New Roman", Georgia, serif', 0.42);
+    zLbl.position.set(0.24, -0.22, 5.18);
+    axisGroup.add(zLbl);
 
     this.axisGroup = axisGroup;
     this.scene.add(axisGroup);

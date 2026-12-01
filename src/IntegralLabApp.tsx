@@ -65,7 +65,7 @@ function loadParamsFromURL(): IntegralParams {
 }
 
 export function IntegralLabApp({ onBackToPortal }: { onBackToPortal?: () => void }) {
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [theme, setTheme] = useState<'dark' | 'light'>('light');
   const [presentationMode, setPresentationMode] = useState(false);
   const [params, setParams] = useState<IntegralParams>(loadParamsFromURL);
   const [isPlaying, setIsPlaying] = useState(false);

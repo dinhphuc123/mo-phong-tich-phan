@@ -22,7 +22,7 @@ interface OxyzLabViewProps {
 
 export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal }) => {
   const [params, setParams] = useState<OxyzParams>(OXYZ_PRESETS.distance.params);
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [theme, setTheme] = useState<'dark' | 'light'>('light');
   const [isCollapsed, setIsCollapsed] = useState(false);
 
   const mountRef = useRef<HTMLDivElement | null>(null);

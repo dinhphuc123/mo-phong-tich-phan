@@ -13,7 +13,6 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import OriginalApp from './App';
 import { IntegralHUD } from './components/IntegralHUD';
 import {
   computeIntegralState,
@@ -65,7 +64,6 @@ function loadParamsFromURL(): IntegralParams {
 }
 
 export function IntegralLabApp() {
-  const [viewMode, setViewMode] = useState<'integral' | 'all17'>('integral');
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [presentationMode, setPresentationMode] = useState(false);
   const [params, setParams] = useState<IntegralParams>(loadParamsFromURL);
@@ -86,7 +84,7 @@ export function IntegralLabApp() {
 
   // Mount Three.js scene
   useEffect(() => {
-    if (viewMode !== 'integral' || !mountRef.current) return;
+    if (!mountRef.current) return;
     const bench = new IntegralBenchScene(mountRef.current);
     bench.setTheme(theme);
     sceneRef.current = bench;
@@ -108,7 +106,7 @@ export function IntegralLabApp() {
       bench.dispose();
       sceneRef.current = null;
     };
-  }, [viewMode]);
+  }, []);
 
   // Sync theme to Three.js scene
   useEffect(() => {
@@ -117,7 +115,7 @@ export function IntegralLabApp() {
 
   // Animate n increasing OR 3D revolution sweep (0° -> 360°) when playing
   useEffect(() => {
-    if (!isPlaying || viewMode !== 'integral') return;
+    if (!isPlaying) return;
     if (params.showSolid) {
       const timer = window.setInterval(() => {
         setParams((prev) => {
@@ -141,11 +139,10 @@ export function IntegralLabApp() {
       });
     }, 180);
     return () => window.clearInterval(timer);
-  }, [isPlaying, viewMode, params.showSolid]);
+  }, [isPlaying, params.showSolid]);
 
   // Keyboard shortcuts
   useEffect(() => {
-    if (viewMode !== 'integral') return;
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
@@ -166,7 +163,7 @@ export function IntegralLabApp() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [viewMode, params.n]);
+  }, [params.n]);
 
   const handleCopyPython = () => {
     navigator.clipboard.writeText(PYTHON_INTEGRAL_CODE);
@@ -233,17 +230,15 @@ export function IntegralLabApp() {
         }`}
       >
         <div className="flex items-center gap-2.5">
-          {viewMode === 'integral' && (
-            <button
-              onClick={() => setIsCollapsed((c) => !c)}
-              className={`rounded-lg p-1.5 transition ${
-                isLight ? 'hover:bg-slate-100 text-slate-600' : 'hover:bg-slate-800 text-slate-300'
-              }`}
-              title="Ẩn/Hiện thanh điều khiển (H)"
-            >
-              {isCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
-            </button>
-          )}
+          <button
+            onClick={() => setIsCollapsed((c) => !c)}
+            className={`rounded-lg p-1.5 transition ${
+              isLight ? 'hover:bg-slate-100 text-slate-600' : 'hover:bg-slate-800 text-slate-300'
+            }`}
+            title="Ẩn/Hiện thanh điều khiển (H)"
+          >
+            {isCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+          </button>
           <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-500 font-serif text-lg font-bold text-slate-950">
             ∫
           </div>
@@ -256,42 +251,8 @@ export function IntegralLabApp() {
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Mode Switcher */}
-          <div
-            className={`flex items-center rounded-lg border p-0.5 ${
-              isLight ? 'border-slate-200 bg-slate-100' : 'border-slate-800 bg-slate-900'
-            }`}
-          >
-            <button
-              onClick={() => setViewMode('integral')}
-              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
-                viewMode === 'integral'
-                  ? 'bg-sky-500 text-slate-950'
-                  : isLight
-                    ? 'text-slate-600 hover:text-slate-900'
-                    : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Tích phân 3D
-            </button>
-            <button
-              onClick={() => setViewMode('all17')}
-              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
-                viewMode === 'all17'
-                  ? 'bg-sky-500 text-slate-950'
-                  : isLight
-                    ? 'text-slate-600 hover:text-slate-900'
-                    : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              17 Phương trình
-            </button>
-          </div>
-
-          {viewMode === 'integral' && (
-            <>
-              <button
-                onClick={() => setPresentationMode((p) => !p)}
+          <button
+            onClick={() => setPresentationMode((p) => !p)}
                 className={`hidden md:flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
                   presentationMode
                     ? 'border-amber-500 bg-amber-500/15 text-amber-400'
@@ -356,18 +317,10 @@ export function IntegralLabApp() {
                 <Code2 className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Mã Python</span>
               </button>
-            </>
-          )}
         </div>
       </header>
 
-      {viewMode === 'all17' ? (
-        <div className="pt-13 h-full w-full">
-          <OriginalApp />
-        </div>
-      ) : (
-        <>
-          <div ref={mountRef} className="h-full w-full pt-13" />
+      <div ref={mountRef} className="h-full w-full pt-13" />
 
           <IntegralHUD
             frameState={frameState}
@@ -440,8 +393,6 @@ export function IntegralLabApp() {
               </div>
             </div>
           )}
-        </>
-      )}
     </div>
   );
 }

@@ -14,7 +14,7 @@ import { IntegralLabApp } from './IntegralLabApp';
 import { OxyzLabView } from './components/OxyzLabView';
 import { MathTex } from './components/MathTex';
 
-type ActiveLab = 'portal' | 'integral' | 'oxyz';
+type ActiveLab = 'portal' | 'integral' | 'oxyz' | 'oxyz_learn';
 type GradeFilter = 'all' | '12' | '11' | '10';
 
 interface LabCardItem {
@@ -81,7 +81,9 @@ const LAB_ITEMS: LabCardItem[] = [
 function getInitialLab(): ActiveLab {
   const sp = new URLSearchParams(window.location.search);
   if (sp.has('fn') || sp.has('a') || sp.has('b')) return 'integral';
-  if (sp.get('lab') === 'oxyz') return 'oxyz';
+  if (sp.get('lab') === 'oxyz') {
+    return sp.get('mode') === 'learn' ? 'oxyz_learn' : 'oxyz';
+  }
   return 'portal';
 }
 
@@ -105,8 +107,13 @@ export function PortalApp() {
   if (activeLab === 'integral') {
     return <IntegralLabApp onBackToPortal={() => setActiveLab('portal')} />;
   }
-  if (activeLab === 'oxyz') {
-    return <OxyzLabView onBackToPortal={() => setActiveLab('portal')} />;
+  if (activeLab === 'oxyz' || activeLab === 'oxyz_learn') {
+    return (
+      <OxyzLabView
+        onBackToPortal={() => setActiveLab('portal')}
+        initialMode={activeLab === 'oxyz_learn' ? 'learn' : 'sandbox'}
+      />
+    );
   }
 
   const accentStyles = {
@@ -278,11 +285,25 @@ export function PortalApp() {
                     </div>
                   </div>
 
-                  <div className="mt-5 pt-3 border-t border-slate-100 flex items-center justify-between">
+                  <div className="mt-5 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
                     {isInteractive ? (
-                      <span className={`inline-flex items-center gap-1.5 text-xs font-bold ${st.cta} group-hover:translate-x-1 transition-transform`}>
-                        Mở Phòng thí nghiệm 3D <ArrowRight className="h-4 w-4" />
-                      </span>
+                      <>
+                        <span className={`inline-flex items-center gap-1.5 text-xs font-bold ${st.cta} group-hover:translate-x-1 transition-transform`}>
+                          Mở Phòng thí nghiệm 3D <ArrowRight className="h-4 w-4" />
+                        </span>
+                        {item.id === 'oxyz' && (
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActiveLab('oxyz_learn');
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-sky-500 transition"
+                          >
+                            <GraduationCap className="h-3.5 w-3.5" />
+                            Bài học 5 Trạm cho HS
+                          </button>
+                        )}
+                      </>
                     ) : (
                       <span className="text-xs font-medium text-slate-400">
                         Đang phát triển trong Giai đoạn 1

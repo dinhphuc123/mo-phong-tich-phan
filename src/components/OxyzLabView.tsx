@@ -8,6 +8,7 @@ import {
   Eye,
   EyeOff,
   GitBranch,
+  GraduationCap,
   Magnet,
   Moon,
   PanelLeftClose,
@@ -20,7 +21,10 @@ import {
   Sun,
   Tag,
   Trash2,
+  Wrench,
 } from 'lucide-react';
+import { OXYZ_STATIONS } from '../data/oxyzCourseware';
+import { OxyzCoursePanel } from './OxyzCoursePanel';
 import {
   analyzePair,
   decodeOxyzScene,
@@ -42,26 +46,55 @@ import { MathTex } from './MathTex';
 
 interface OxyzLabViewProps {
   onBackToPortal: () => void;
+  initialMode?: 'sandbox' | 'learn';
 }
 
 const PALETTE = ['#0284c7', '#e11d48', '#16a34a', '#d97706', '#9333ea', '#0d9488'];
 
-function loadInitialScene(): { objects: OxyzObject[]; pairIds: [string, string] } {
+function getInitialMode(propMode?: 'sandbox' | 'learn'): 'sandbox' | 'learn' {
+  if (propMode) return propMode;
+  const sp = new URLSearchParams(window.location.search);
+  return sp.get('mode') === 'learn' ? 'learn' : 'sandbox';
+}
+
+function loadInitialScene(startMode: 'sandbox' | 'learn'): {
+  objects: OxyzObject[];
+  pairIds: [string, string];
+  focusId: string | null;
+} {
+  if (startMode === 'learn') {
+    const st = OXYZ_STATIONS[0];
+    return {
+      objects: structuredClone(st.initialObjects),
+      pairIds: [...st.pairIds],
+      focusId: st.focusPointId,
+    };
+  }
   const sp = new URLSearchParams(window.location.search);
   const s = sp.get('s');
   if (s) {
     const decoded = decodeOxyzScene(s);
-    if (decoded && decoded.objects.length > 0) return decoded;
+    if (decoded && decoded.objects.length > 0) {
+      return { ...decoded, focusId: decoded.objects[0]?.id ?? null };
+    }
   }
   const tpl = OXYZ_TEMPLATES[0];
-  return { objects: structuredClone(tpl.objects), pairIds: [...tpl.pairIds] };
+  return {
+    objects: structuredClone(tpl.objects),
+    pairIds: [...tpl.pairIds],
+    focusId: tpl.objects[0]?.id ?? null,
+  };
 }
 
-export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal }) => {
-  const initial = useMemo(loadInitialScene, []);
+export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal, initialMode }) => {
+  const startMode = useMemo(() => getInitialMode(initialMode), [initialMode]);
+  const initial = useMemo(() => loadInitialScene(startMode), [startMode]);
+
+  const [labMode, setLabMode] = useState<'sandbox' | 'learn'>(startMode);
+  const [stationIdx, setStationIdx] = useState(0);
   const [rawObjects, setRawObjects] = useState<OxyzObject[]>(initial.objects);
   const [pairIds, setPairIds] = useState<[string, string]>(initial.pairIds);
-  const [expandedId, setExpandedId] = useState<string | null>(initial.objects[0]?.id ?? null);
+  const [expandedId, setExpandedId] = useState<string | null>(initial.focusId);
 
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [theme, setTheme] = useState<'dark' | 'light'>('light');
@@ -314,6 +347,29 @@ export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal }) => {
     if (expandedId === id) setExpandedId(null);
   };
 
+  const loadStation = (idx: number) => {
+    const st = OXYZ_STATIONS[idx] ?? OXYZ_STATIONS[0];
+    setStationIdx(idx);
+    setRawObjects(structuredClone(st.initialObjects));
+    setPairIds([...st.pairIds]);
+    setExpandedId(st.focusPointId);
+    setCameraPreset('sgk3d');
+    sceneRef.current?.setCameraPreset('sgk3d');
+  };
+
+  const switchMode = (nextMode: 'sandbox' | 'learn') => {
+    setLabMode(nextMode);
+    if (nextMode === 'learn') {
+      loadStation(stationIdx);
+    } else {
+      const tpl = OXYZ_TEMPLATES[0];
+      const cloned = structuredClone(tpl.objects);
+      setRawObjects(cloned);
+      setPairIds([...tpl.pairIds]);
+      setExpandedId(cloned[0]?.id ?? null);
+    }
+  };
+
   const handleShare = () => {
     const encoded = encodeOxyzScene(rawObjects, pairIds);
     const url = `${window.location.origin}${window.location.pathname}?lab=oxyz&s=${encoded}`;
@@ -397,10 +453,43 @@ export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal }) => {
             {isCollapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
           </button>
 
-          <span className="text-sm font-extrabold tracking-tight">Studio Hình học Oxyz 3D</span>
-          <span className="hidden lg:inline-block rounded-full bg-purple-500/15 px-2 py-0.5 text-[10px] font-bold text-purple-600 border border-purple-500/25">
-            Kéo thả 3D Động · Oz ↑
+          <span className="hidden md:inline text-sm font-extrabold tracking-tight">
+            Hình học Oxyz 3D
           </span>
+
+          {/* Mode Switcher: Student Interactive Lesson vs Teacher Freeform Studio */}
+          <div
+            className={`flex items-center rounded-xl border p-0.5 ${
+              isLight ? 'border-slate-200 bg-slate-100' : 'border-slate-800 bg-slate-900'
+            }`}
+          >
+            <button
+              onClick={() => switchMode('learn')}
+              className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                labMode === 'learn'
+                  ? 'bg-sky-600 text-white shadow-sm'
+                  : isLight
+                    ? 'text-slate-600 hover:text-slate-900'
+                    : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <GraduationCap className="h-3.5 w-3.5" />
+              Bài học Tương tác
+            </button>
+            <button
+              onClick={() => switchMode('sandbox')}
+              className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                labMode === 'sandbox'
+                  ? 'bg-purple-600 text-white shadow-sm'
+                  : isLight
+                    ? 'text-slate-600 hover:text-slate-900'
+                    : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Wrench className="h-3.5 w-3.5" />
+              Studio Tự do
+            </button>
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -531,7 +620,25 @@ export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal }) => {
         </div>
       )}
 
-      {/* Left GeoGebra-style Algebra & Tools Studio */}
+      {/* Left Sidebar: Either Interactive Student Courseware OR Freeform GeoGebra Studio */}
+      {labMode === 'learn' ? (
+        <OxyzCoursePanel
+          stationIdx={stationIdx}
+          objects={objects}
+          theme={theme}
+          isCollapsed={isCollapsed}
+          onSelectStation={loadStation}
+          onResetStationScene={() => loadStation(stationIdx)}
+          onUpdateFocusPoint={(coords) => {
+            const fid = OXYZ_STATIONS[stationIdx]?.focusPointId;
+            if (!fid) return;
+            setRawObjects((prev) =>
+              prev.map((o) => (o.id === fid && o.type === 'point' ? { ...o, coords } : o)),
+            );
+          }}
+          onSwitchToSandbox={() => switchMode('sandbox')}
+        />
+      ) : (
       <aside
         className={`fixed left-0 top-13 bottom-0 z-20 w-86 border-r backdrop-blur-xl transition-transform duration-200 overflow-y-auto p-3.5 space-y-3 ${panelBg} ${
           isCollapsed ? '-translate-x-full' : 'translate-x-0'
@@ -919,6 +1026,7 @@ export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal }) => {
           </div>
         )}
       </aside>
+      )}
 
       {/* Floating Bottom Camera Presets Pill */}
       <div

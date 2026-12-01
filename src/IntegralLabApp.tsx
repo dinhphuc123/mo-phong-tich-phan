@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Camera,
   Check,
   Code2,
@@ -63,7 +64,7 @@ function loadParamsFromURL(): IntegralParams {
   }
 }
 
-export function IntegralLabApp() {
+export function IntegralLabApp({ onBackToPortal }: { onBackToPortal?: () => void }) {
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [presentationMode, setPresentationMode] = useState(false);
   const [params, setParams] = useState<IntegralParams>(loadParamsFromURL);
@@ -230,6 +231,19 @@ export function IntegralLabApp() {
         }`}
       >
         <div className="flex items-center gap-2.5">
+          {onBackToPortal && (
+            <button
+              onClick={onBackToPortal}
+              className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                isLight
+                  ? 'border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-sky-400'
+              }`}
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Cổng Toán 12
+            </button>
+          )}
           <button
             onClick={() => setIsCollapsed((c) => !c)}
             className={`rounded-lg p-1.5 transition ${

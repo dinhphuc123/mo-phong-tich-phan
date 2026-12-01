@@ -1,6 +1,23 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { OxyzComputed, OxyzParams } from '../physics/oxyzMath';
+import {
+  AuxiliaryVisuals,
+  formatObjectLabel3D,
+  OxyzObject,
+  Vec3,
+  vNorm,
+} from '../physics/oxyzMath';
+
+export type OxyzCameraPreset = 'sgk3d' | 'oxy' | 'oyz' | 'ozx';
+
+export interface OxyzProjectedLabel {
+  key: string;
+  tex: string;
+  color: string;
+  x: number;
+  y: number;
+  visible: boolean;
+}
 
 export class OxyzBenchScene {
   private container: HTMLElement;
@@ -12,8 +29,15 @@ export class OxyzBenchScene {
   private gridHelper: THREE.GridHelper | null = null;
   private axisGroup: THREE.Group | null = null;
   private dynamicGroup: THREE.Group;
-  private currentTheme: 'dark' | 'light' = 'dark';
+  private currentTheme: 'dark' | 'light' = 'light';
   private lastKey = '';
+
+  private targetCamPos = new THREE.Vector3(8.5, 7.5, 6.2);
+  private targetLookAt = new THREE.Vector3(0.5, 0.5, 1.2);
+  private targetUp = new THREE.Vector3(0, 0, 1);
+  private isLerpingCam = false;
+
+  private labelAnchors: { key: string; pos: THREE.Vector3; tex: string; color: string }[] = [];
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -22,8 +46,10 @@ export class OxyzBenchScene {
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
 
-    this.camera = new THREE.PerspectiveCamera(42, w / h, 0.1, 150);
-    this.camera.position.set(7.5, 6.0, 8.5);
+    // International & SGK Toán 12 Z-up convention!
+    this.camera = new THREE.PerspectiveCamera(40, w / h, 0.1, 160);
+    this.camera.up.set(0, 0, 1);
+    this.camera.position.copy(this.targetCamPos);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -36,19 +62,25 @@ export class OxyzBenchScene {
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.07;
-    this.controls.target.set(0, 1, 0);
+    this.controls.dampingFactor = 0.08;
+    this.controls.target.copy(this.targetLookAt);
+    this.controls.addEventListener('start', () => {
+      this.isLerpingCam = false;
+    });
 
-    const ambient = new THREE.AmbientLight(0xdbeafe, 0.8);
+    const ambient = new THREE.AmbientLight(0xffffff, 0.85);
     this.scene.add(ambient);
-    const dir = new THREE.DirectionalLight(0xffffff, 1.1);
-    dir.position.set(8, 12, 10);
-    this.scene.add(dir);
+    const dir1 = new THREE.DirectionalLight(0xffffff, 0.95);
+    dir1.position.set(10, 8, 14);
+    this.scene.add(dir1);
+    const dir2 = new THREE.DirectionalLight(0x93c5fd, 0.45);
+    dir2.position.set(-8, -8, 6);
+    this.scene.add(dir2);
 
     this.dynamicGroup = new THREE.Group();
     this.scene.add(this.dynamicGroup);
 
-    this.buildEnvironment('dark');
+    this.buildEnvironment('light');
   }
 
   private buildEnvironment(theme: 'dark' | 'light') {
@@ -63,55 +95,71 @@ export class OxyzBenchScene {
     const isLight = theme === 'light';
     const bgHex = isLight ? 0xf8fafc : 0x060b14;
     this.scene.background = new THREE.Color(bgHex);
-    this.scene.fog = new THREE.FogExp2(bgHex, isLight ? 0.012 : 0.018);
+    this.scene.fog = new THREE.FogExp2(bgHex, isLight ? 0.01 : 0.016);
 
+    // Horizontal (Oxy) floor grid at z = 0!
     this.gridHelper = new THREE.GridHelper(
-      16,
-      16,
+      14,
+      14,
       isLight ? 0x94a3b8 : 0x1e3a5f,
       isLight ? 0xe2e8f0 : 0x111c2d,
     );
-    this.gridHelper.position.y = -0.005;
+    this.gridHelper.rotation.x = Math.PI / 2;
+    this.gridHelper.position.z = -0.004;
     this.scene.add(this.gridHelper);
 
     const axisGroup = new THREE.Group();
     const axisHex = isLight ? 0x0f172a : 0xe2e8f0;
     const mat = new THREE.MeshBasicMaterial({ color: axisHex });
 
-    // Ox, Oy, Oz bold shafts (-5 -> 6) with 3D cone arrowheads
-    const len = 11;
-    const xShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, len, 12), mat);
-    xShaft.rotation.z = -Math.PI / 2;
-    xShaft.position.set(0.5, 0, 0);
-    axisGroup.add(xShaft);
-    const xCone = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.34, 16), mat);
-    xCone.rotation.z = -Math.PI / 2;
-    xCone.position.set(6.1, 0, 0);
-    axisGroup.add(xCone);
+    // Ox (-5 -> 6), Oy (-5 -> 6), Oz (-4 -> 6)
+    const addAxisShaft = (start: THREE.Vector3, end: THREE.Vector3) => {
+      const dir = end.clone().sub(start);
+      const len = dir.length();
+      const mid = start.clone().addScaledVector(dir, 0.5);
+      const unit = dir.clone().divideScalar(len);
 
-    const yShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, len, 12), mat);
-    yShaft.position.set(0, 0.5, 0);
-    axisGroup.add(yShaft);
-    const yCone = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.34, 16), mat);
-    yCone.position.set(0, 6.1, 0);
-    axisGroup.add(yCone);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, len, 12), mat);
+      shaft.position.copy(mid);
+      shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), unit);
+      axisGroup.add(shaft);
 
-    const zShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, len, 12), mat);
-    zShaft.rotation.x = Math.PI / 2;
-    zShaft.position.set(0, 0, 0.5);
-    axisGroup.add(zShaft);
-    const zCone = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.34, 16), mat);
-    zCone.rotation.x = Math.PI / 2;
-    zCone.position.set(0, 0, 6.1);
-    axisGroup.add(zCone);
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.34, 16), mat);
+      cone.position.copy(end);
+      cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), unit);
+      axisGroup.add(cone);
+    };
 
+    addAxisShaft(new THREE.Vector3(-5, 0, 0), new THREE.Vector3(6.1, 0, 0));
+    addAxisShaft(new THREE.Vector3(0, -5, 0), new THREE.Vector3(0, 6.1, 0));
+    addAxisShaft(new THREE.Vector3(0, 0, -3.5), new THREE.Vector3(0, 0, 6.1));
+
+    // Perpendicular ticks on Ox, Oy, Oz
+    const tickPts: THREE.Vector3[] = [];
+    for (let k = -4; k <= 5; k++) {
+      if (k === 0) continue;
+      tickPts.push(new THREE.Vector3(k, -0.09, 0), new THREE.Vector3(k, 0.09, 0));
+      tickPts.push(new THREE.Vector3(-0.09, k, 0), new THREE.Vector3(0.09, k, 0));
+      if (k >= -3) {
+        tickPts.push(new THREE.Vector3(-0.09, 0, k), new THREE.Vector3(0.09, 0, k));
+      }
+    }
+    axisGroup.add(
+      new THREE.LineSegments(
+        new THREE.BufferGeometry().setFromPoints(tickPts),
+        new THREE.LineBasicMaterial({ color: axisHex }),
+      ),
+    );
+
+    // Sprites for O, x, y, z and tick numbers
+    const tickColor = isLight ? '#475569' : '#94a3b8';
     const labelColor = isLight ? '#0f172a' : '#f8fafc';
-    const makeSprite = (text: string, color: string, scale = 0.48) => {
+    const makeSprite = (text: string, color: string, font: string, scale = 0.42) => {
       const c = document.createElement('canvas');
       c.width = 96;
       c.height = 64;
       const ctx = c.getContext('2d')!;
-      ctx.font = 'italic bold 38px "Times New Roman", Georgia, serif';
+      ctx.font = font;
       ctx.fillStyle = color;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -123,20 +171,37 @@ export class OxyzBenchScene {
       return sp;
     };
 
-    const oLbl = makeSprite('O', labelColor, 0.44);
-    oLbl.position.set(-0.32, -0.32, -0.2);
+    for (let k = -4; k <= 5; k++) {
+      if (k === 0) continue;
+      const sx = makeSprite(String(k), tickColor, '600 28px "Times New Roman", serif', 0.34);
+      sx.position.set(k, -0.32, -0.15);
+      axisGroup.add(sx);
+
+      const sy = makeSprite(String(k), tickColor, '600 28px "Times New Roman", serif', 0.34);
+      sy.position.set(-0.32, k, -0.15);
+      axisGroup.add(sy);
+
+      if (k >= -3) {
+        const sz = makeSprite(String(k), tickColor, '600 28px "Times New Roman", serif', 0.34);
+        sz.position.set(-0.32, -0.2, k);
+        axisGroup.add(sz);
+      }
+    }
+
+    const oLbl = makeSprite('O', labelColor, 'italic bold 38px "Times New Roman", serif', 0.46);
+    oLbl.position.set(-0.32, -0.32, -0.25);
     axisGroup.add(oLbl);
 
-    const xLbl = makeSprite('x', labelColor);
-    xLbl.position.set(6.45, -0.25, 0);
+    const xLbl = makeSprite('x', labelColor, 'italic bold 40px "Times New Roman", serif', 0.5);
+    xLbl.position.set(6.5, -0.25, 0);
     axisGroup.add(xLbl);
 
-    const yLbl = makeSprite('y', labelColor);
-    yLbl.position.set(-0.3, 6.45, 0);
+    const yLbl = makeSprite('y', labelColor, 'italic bold 40px "Times New Roman", serif', 0.5);
+    yLbl.position.set(-0.25, 6.5, 0);
     axisGroup.add(yLbl);
 
-    const zLbl = makeSprite('z', labelColor);
-    zLbl.position.set(0.28, -0.25, 6.45);
+    const zLbl = makeSprite('z', labelColor, 'italic bold 40px "Times New Roman", serif', 0.5);
+    zLbl.position.set(-0.28, -0.2, 6.55);
     axisGroup.add(zLbl);
 
     this.axisGroup = axisGroup;
@@ -148,6 +213,31 @@ export class OxyzBenchScene {
     this.currentTheme = theme;
     this.buildEnvironment(theme);
     this.lastKey = '';
+  }
+
+  public setCameraPreset(preset: OxyzCameraPreset) {
+    if (preset === 'sgk3d') {
+      this.targetCamPos.set(8.5, 7.5, 6.2);
+      this.targetLookAt.set(0.5, 0.5, 1.2);
+      this.targetUp.set(0, 0, 1);
+    } else if (preset === 'oxy') {
+      // Top-down onto (Oxy)
+      this.targetCamPos.set(0.5, 0.5, 13.5);
+      this.targetLookAt.set(0.5, 0.5, 0);
+      this.targetUp.set(0, 1, 0);
+    } else if (preset === 'oyz') {
+      // Looking down +Ox onto (Oyz)
+      this.targetCamPos.set(13.5, 0.5, 1.2);
+      this.targetLookAt.set(0, 0.5, 1.2);
+      this.targetUp.set(0, 0, 1);
+    } else {
+      // Looking down +Oy onto (Ozx)
+      this.targetCamPos.set(0.5, 13.5, 1.2);
+      this.targetLookAt.set(0.5, 0, 1.2);
+      this.targetUp.set(0, 0, 1);
+    }
+    this.camera.up.copy(this.targetUp);
+    this.isLerpingCam = true;
   }
 
   public capturePNG(): string {
@@ -165,155 +255,305 @@ export class OxyzBenchScene {
         else child.material.dispose();
       }
     }
+    this.labelAnchors = [];
   }
 
-  public update(params: OxyzParams, computed: OxyzComputed) {
-    const key = JSON.stringify(params) + this.currentTheme;
+  private toV3(v: Vec3): THREE.Vector3 {
+    return new THREE.Vector3(v.x, v.y, v.z);
+  }
+
+  private addDashedSegment(p1: THREE.Vector3, p2: THREE.Vector3, colorHex: string | number, opacity = 0.75) {
+    const geo = new THREE.BufferGeometry().setFromPoints([p1, p2]);
+    const mat = new THREE.LineDashedMaterial({
+      color: colorHex,
+      dashSize: 0.16,
+      gapSize: 0.1,
+      transparent: true,
+      opacity,
+    });
+    const line = new THREE.Line(geo, mat);
+    line.computeLineDistances();
+    this.dynamicGroup.add(line);
+  }
+
+  public update(objects: OxyzObject[], aux: AuxiliaryVisuals | null): OxyzProjectedLabel[] {
+    const key = JSON.stringify({ objects, aux, t: this.currentTheme });
     if (key !== this.lastKey) {
       this.lastKey = key;
-      this.rebuild(params, computed);
+      this.rebuild(objects, aux);
     }
+
+    if (this.isLerpingCam) {
+      this.camera.position.lerp(this.targetCamPos, 0.1);
+      this.controls.target.lerp(this.targetLookAt, 0.1);
+      if (this.camera.position.distanceTo(this.targetCamPos) < 0.05) {
+        this.isLerpingCam = false;
+      }
+    }
+
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
+    return this.projectLabels();
   }
 
-  private rebuild(p: OxyzParams, c: OxyzComputed) {
+  private rebuild(objects: OxyzObject[], aux: AuxiliaryVisuals | null) {
     this.clearDynamic();
-    const normal = new THREE.Vector3(p.planeA, p.planeB, p.planeC);
-    const nLen = normal.length();
+    const guideColor = this.currentTheme === 'light' ? 0x64748b : 0x94a3b8;
 
-    // 1. Plane (P) + Normal vector n
-    if (p.showPlane && nLen > 1e-4) {
-      const nUnit = normal.clone().divideScalar(nLen);
-      const planeCenter = nUnit.clone().multiplyScalar(-p.planeD / nLen);
+    for (const obj of objects) {
+      if (!obj.visible) continue;
+      const col = new THREE.Color(obj.color);
 
-      const planeGeo = new THREE.PlaneGeometry(10, 10, 10, 10);
-      const planeMat = new THREE.MeshPhysicalMaterial({
-        color: 0x38bdf8,
-        emissive: 0x0369a1,
-        emissiveIntensity: 0.2,
-        transparent: true,
-        opacity: 0.34,
-        side: THREE.DoubleSide,
-      });
-      const planeMesh = new THREE.Mesh(planeGeo, planeMat);
-      planeMesh.position.copy(planeCenter);
-      planeMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), nUnit);
-      this.dynamicGroup.add(planeMesh);
-
-      const wire = new THREE.LineSegments(
-        new THREE.WireframeGeometry(planeGeo),
-        new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.22 }),
-      );
-      wire.position.copy(planeMesh.position);
-      wire.quaternion.copy(planeMesh.quaternion);
-      this.dynamicGroup.add(wire);
-
-      // Normal vector arrow
-      const arrow = new THREE.ArrowHelper(nUnit, planeCenter, Math.min(3, nLen), 0x34d399, 0.32, 0.16);
-      this.dynamicGroup.add(arrow);
-    }
-
-    // 2. Line d + direction vector u
-    if (p.showLine) {
-      const m0 = new THREE.Vector3(p.lineM0.x, p.lineM0.y, p.lineM0.z);
-      const u = new THREE.Vector3(p.lineU.x, p.lineU.y, p.lineU.z);
-      const uLen = u.length();
-      if (uLen > 1e-4) {
-        const uUnit = u.clone().divideScalar(uLen);
-        const p1 = m0.clone().addScaledVector(uUnit, -7);
-        const p2 = m0.clone().addScaledVector(uUnit, 7);
-        const lineGeo = new THREE.BufferGeometry().setFromPoints([p1, p2]);
-        this.dynamicGroup.add(new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: 0xfbbf24 })));
-
-        const uArrow = new THREE.ArrowHelper(uUnit, m0, Math.min(3, uLen), 0xf59e0b, 0.3, 0.15);
-        this.dynamicGroup.add(uArrow);
-
-        const m0Dot = new THREE.Mesh(
-          new THREE.SphereGeometry(0.11, 16, 16),
-          new THREE.MeshBasicMaterial({ color: 0xfbbf24 }),
+      if (obj.type === 'point') {
+        const p = this.toV3(obj.coords);
+        const dot = new THREE.Mesh(
+          new THREE.SphereGeometry(0.13, 18, 18),
+          new THREE.MeshBasicMaterial({ color: col }),
         );
-        m0Dot.position.copy(m0);
-        this.dynamicGroup.add(m0Dot);
+        dot.position.copy(p);
+        this.dynamicGroup.add(dot);
+
+        this.labelAnchors.push({
+          key: obj.id,
+          pos: p.clone().add(new THREE.Vector3(0, 0, 0.28)),
+          tex: formatObjectLabel3D(obj),
+          color: obj.color,
+        });
+
+        // 3D Coordinate Guide Box onto (Oxy) and Ox, Oy, Oz!
+        if (obj.showGuideBox) {
+          const pxy = new THREE.Vector3(p.x, p.y, 0);
+          const px = new THREE.Vector3(p.x, 0, 0);
+          const py = new THREE.Vector3(0, p.y, 0);
+          const pz = new THREE.Vector3(0, 0, p.z);
+          this.addDashedSegment(p, pxy, guideColor, 0.65);
+          this.addDashedSegment(pxy, px, guideColor, 0.55);
+          this.addDashedSegment(pxy, py, guideColor, 0.55);
+          this.addDashedSegment(p, pz, guideColor, 0.45);
+
+          const footDot = new THREE.Mesh(
+            new THREE.SphereGeometry(0.06, 12, 12),
+            new THREE.MeshBasicMaterial({ color: guideColor }),
+          );
+          footDot.position.copy(pxy);
+          this.dynamicGroup.add(footDot);
+        }
+      } else if (obj.type === 'vector') {
+        const orig = this.toV3(obj.origin);
+        const dir = this.toV3(obj.dir);
+        const len = dir.length();
+        if (len > 1e-4) {
+          const unit = dir.clone().divideScalar(len);
+          const arrow = new THREE.ArrowHelper(unit, orig, len, col.getHex(), 0.34, 0.16);
+          this.dynamicGroup.add(arrow);
+          this.labelAnchors.push({
+            key: obj.id,
+            pos: orig.clone().addScaledVector(unit, len + 0.25),
+            tex: formatObjectLabel3D(obj),
+            color: obj.color,
+          });
+        }
+      } else if (obj.type === 'line') {
+        const m0 = this.toV3(obj.m0);
+        const u = this.toV3(obj.u);
+        const len = u.length();
+        if (len > 1e-4) {
+          const unit = u.clone().divideScalar(len);
+          const p1 = m0.clone().addScaledVector(unit, -7.5);
+          const p2 = m0.clone().addScaledVector(unit, 7.5);
+          const cyl = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.028, 0.028, 15, 10),
+            new THREE.MeshBasicMaterial({ color: col }),
+          );
+          cyl.position.copy(m0);
+          cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), unit);
+          this.dynamicGroup.add(cyl);
+
+          const mDot = new THREE.Mesh(
+            new THREE.SphereGeometry(0.09, 14, 14),
+            new THREE.MeshBasicMaterial({ color: col }),
+          );
+          mDot.position.copy(m0);
+          this.dynamicGroup.add(mDot);
+
+          if (obj.showDirVec) {
+            const arrow = new THREE.ArrowHelper(unit, m0, Math.min(2.8, len), col.getHex(), 0.32, 0.16);
+            this.dynamicGroup.add(arrow);
+          }
+
+          this.labelAnchors.push({
+            key: obj.id,
+            pos: p2.clone().multiplyScalar(0.55).addScaledVector(m0, 0.45).add(new THREE.Vector3(0, 0, 0.28)),
+            tex: formatObjectLabel3D(obj),
+            color: obj.color,
+          });
+        }
+      } else if (obj.type === 'plane') {
+        const n = new THREE.Vector3(obj.a, obj.b, obj.c);
+        const nLen = n.length();
+        if (nLen > 1e-4) {
+          const unit = n.clone().divideScalar(nLen);
+          const center = unit.clone().multiplyScalar(-obj.d / nLen);
+
+          const pGeo = new THREE.PlaneGeometry(9.5, 9.5, 8, 8);
+          const pMat = new THREE.MeshPhysicalMaterial({
+            color: col,
+            emissive: col,
+            emissiveIntensity: 0.12,
+            transparent: true,
+            opacity: 0.28,
+            side: THREE.DoubleSide,
+          });
+          const mesh = new THREE.Mesh(pGeo, pMat);
+          mesh.position.copy(center);
+          mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), unit);
+          this.dynamicGroup.add(mesh);
+
+          const wire = new THREE.LineSegments(
+            new THREE.WireframeGeometry(pGeo),
+            new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: 0.2 }),
+          );
+          wire.position.copy(center);
+          wire.quaternion.copy(mesh.quaternion);
+          this.dynamicGroup.add(wire);
+
+          if (obj.showNormal) {
+            const arrow = new THREE.ArrowHelper(unit, center, 2.2, col.getHex(), 0.32, 0.16);
+            this.dynamicGroup.add(arrow);
+            this.labelAnchors.push({
+              key: `${obj.id}_n`,
+              pos: center.clone().addScaledVector(unit, 2.45),
+              tex: `\\vec{n}_{${obj.name}}`,
+              color: obj.color,
+            });
+          }
+
+          this.labelAnchors.push({
+            key: obj.id,
+            pos: center.clone().add(new THREE.Vector3(2.8, -2.8, 0.2)),
+            tex: formatObjectLabel3D(obj),
+            color: obj.color,
+          });
+        }
+      } else if (obj.type === 'sphere') {
+        const c = this.toV3(obj.center);
+        const sGeo = new THREE.SphereGeometry(Math.max(0.1, obj.r), 36, 24);
+        const sMat = new THREE.MeshPhysicalMaterial({
+          color: col,
+          emissive: col,
+          emissiveIntensity: 0.15,
+          transparent: true,
+          opacity: 0.28,
+          side: THREE.DoubleSide,
+        });
+        const mesh = new THREE.Mesh(sGeo, sMat);
+        mesh.position.copy(c);
+        this.dynamicGroup.add(mesh);
+
+        const wire = new THREE.LineSegments(
+          new THREE.WireframeGeometry(sGeo),
+          new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: 0.14 }),
+        );
+        wire.position.copy(c);
+        this.dynamicGroup.add(wire);
+
+        const iDot = new THREE.Mesh(
+          new THREE.SphereGeometry(0.1, 14, 14),
+          new THREE.MeshBasicMaterial({ color: col }),
+        );
+        iDot.position.copy(c);
+        this.dynamicGroup.add(iDot);
+
+        this.labelAnchors.push({
+          key: obj.id,
+          pos: c.clone().add(new THREE.Vector3(0, 0, obj.r + 0.3)),
+          tex: `${formatObjectLabel3D(obj)}`,
+          color: obj.color,
+        });
       }
     }
 
-    // 3. Sphere (S) + intersection circle with (P)
-    if (p.showSphere && p.sphereR > 0.05) {
-      const center = new THREE.Vector3(p.sphereI.x, p.sphereI.y, p.sphereI.z);
-      const sGeo = new THREE.SphereGeometry(p.sphereR, 36, 24);
-      const sMat = new THREE.MeshPhysicalMaterial({
-        color: 0xc084fc,
-        emissive: 0x581c87,
-        emissiveIntensity: 0.25,
-        transparent: true,
-        opacity: 0.32,
-        side: THREE.DoubleSide,
+    // Auxiliary Visuals from Pair Analysis
+    if (aux) {
+      aux.segments.forEach((seg) => {
+        const p1 = this.toV3(seg.p1);
+        const p2 = this.toV3(seg.p2);
+        if (seg.dashed) {
+          this.addDashedSegment(p1, p2, seg.color, 0.95);
+        } else {
+          const dir = p2.clone().sub(p1);
+          const len = dir.length();
+          if (len > 1e-4) {
+            const cyl = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.032, 0.032, len, 10),
+              new THREE.MeshBasicMaterial({ color: seg.color }),
+            );
+            cyl.position.copy(p1).addScaledVector(dir, 0.5);
+            cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.divideScalar(len));
+            this.dynamicGroup.add(cyl);
+          }
+        }
       });
-      const sphereMesh = new THREE.Mesh(sGeo, sMat);
-      sphereMesh.position.copy(center);
-      this.dynamicGroup.add(sphereMesh);
 
-      const sWire = new THREE.LineSegments(
-        new THREE.WireframeGeometry(sGeo),
-        new THREE.LineBasicMaterial({ color: 0xc084fc, transparent: true, opacity: 0.16 }),
-      );
-      sWire.position.copy(center);
-      this.dynamicGroup.add(sWire);
-
-      const iDot = new THREE.Mesh(
-        new THREE.SphereGeometry(0.1, 16, 16),
-        new THREE.MeshBasicMaterial({ color: 0xe879f9 }),
-      );
-      iDot.position.copy(center);
-      this.dynamicGroup.add(iDot);
-
-      // Intersection circle (C) when plane cuts sphere
-      if (p.showPlane && nLen > 1e-4 && c.spherePlaneRelation === 'intersect' && c.intersectCircleRadius > 0.02) {
-        const nUnit = normal.clone().divideScalar(nLen);
-        const cPos = new THREE.Vector3(
-          c.intersectCircleCenter.x,
-          c.intersectCircleCenter.y,
-          c.intersectCircleCenter.z,
+      aux.points.forEach((pt, idx) => {
+        const p = this.toV3(pt.pos);
+        const dot = new THREE.Mesh(
+          new THREE.SphereGeometry(0.12, 16, 16),
+          new THREE.MeshBasicMaterial({ color: pt.color }),
         );
-        const ringGeo = new THREE.TorusGeometry(c.intersectCircleRadius, 0.035, 12, 64);
-        const ringMesh = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xfde047 }));
-        ringMesh.position.copy(cPos);
+        dot.position.copy(p);
+        this.dynamicGroup.add(dot);
+        this.labelAnchors.push({
+          key: `aux_pt_${idx}`,
+          pos: p.clone().add(new THREE.Vector3(0, 0, 0.28)),
+          tex: pt.labelTex,
+          color: pt.color,
+        });
+      });
+
+      // 3D Right-Angle Square Markers!
+      aux.rightAngles.forEach((ra) => {
+        if (vNorm(ra.dir1) < 1e-4 || vNorm(ra.dir2) < 1e-4) return;
+        const s = 0.28;
+        const v = this.toV3(ra.vertex);
+        const d1 = this.toV3(ra.dir1).multiplyScalar(s);
+        const d2 = this.toV3(ra.dir2).multiplyScalar(s);
+        const p1 = v.clone().add(d1);
+        const pCorner = v.clone().add(d1).add(d2);
+        const p2 = v.clone().add(d2);
+
+        const lineGeo = new THREE.BufferGeometry().setFromPoints([p1, pCorner, p2]);
+        const lineMat = new THREE.LineBasicMaterial({ color: 0x10b981 });
+        this.dynamicGroup.add(new THREE.Line(lineGeo, lineMat));
+      });
+
+      // 3D Intersection Circles
+      aux.circles.forEach((c) => {
+        const pos = this.toV3(c.center);
+        const nUnit = this.toV3(c.normal).normalize();
+        const ringGeo = new THREE.TorusGeometry(c.radius, 0.04, 14, 64);
+        const ringMesh = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: c.color }));
+        ringMesh.position.copy(pos);
         ringMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), nUnit);
         this.dynamicGroup.add(ringMesh);
-      }
+      });
     }
+  }
 
-    // 4. Point A & orthogonal projection H onto (P)
-    if (p.showPointA) {
-      const aPos = new THREE.Vector3(p.pointA.x, p.pointA.y, p.pointA.z);
-      const aDot = new THREE.Mesh(
-        new THREE.SphereGeometry(0.13, 16, 16),
-        new THREE.MeshBasicMaterial({ color: 0xf43f5e }),
-      );
-      aDot.position.copy(aPos);
-      this.dynamicGroup.add(aDot);
-
-      if (p.showPlane && nLen > 1e-4) {
-        const hPos = new THREE.Vector3(c.footH.x, c.footH.y, c.footH.z);
-        const hDot = new THREE.Mesh(
-          new THREE.SphereGeometry(0.1, 16, 16),
-          new THREE.MeshBasicMaterial({ color: 0x34d399 }),
-        );
-        hDot.position.copy(hPos);
-        this.dynamicGroup.add(hDot);
-
-        const segGeo = new THREE.BufferGeometry().setFromPoints([aPos, hPos]);
-        const segMat = new THREE.LineDashedMaterial({
-          color: 0xf43f5e,
-          dashSize: 0.18,
-          gapSize: 0.1,
-        });
-        const seg = new THREE.Line(segGeo, segMat);
-        seg.computeLineDistances();
-        this.dynamicGroup.add(seg);
-      }
-    }
+  private projectLabels(): OxyzProjectedLabel[] {
+    const w = this.container.clientWidth;
+    const h = this.container.clientHeight;
+    return this.labelAnchors.map((a) => {
+      const v = a.pos.clone().project(this.camera);
+      return {
+        key: a.key,
+        tex: a.tex,
+        color: a.color,
+        x: (v.x * 0.5 + 0.5) * w,
+        y: (-v.y * 0.5 + 0.5) * h,
+        visible: v.z < 1 && v.x >= -1.05 && v.x <= 1.05 && v.y >= -1.05 && v.y <= 1.05,
+      };
+    });
   }
 
   public resize() {

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import {
   AuxiliaryVisuals,
   formatObjectLabel3D,
@@ -25,6 +26,16 @@ export class OxyzBenchScene {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
+  private transformControls: TransformControls;
+  private dragAnchor: THREE.Object3D;
+  private raycaster = new THREE.Raycaster();
+  private pickableMeshes: THREE.Object3D[] = [];
+  private pointerDownPos = { x: 0, y: 0 };
+
+  private selectedId: string | null = null;
+  private snapEnabled = true;
+  private onDragPoint?: (id: string, coords: Vec3) => void;
+  private onSelectObject?: (id: string) => void;
 
   private gridHelper: THREE.GridHelper | null = null;
   private axisGroup: THREE.Group | null = null;
@@ -39,8 +50,16 @@ export class OxyzBenchScene {
 
   private labelAnchors: { key: string; pos: THREE.Vector3; tex: string; color: string }[] = [];
 
-  constructor(container: HTMLElement) {
+  constructor(
+    container: HTMLElement,
+    callbacks?: {
+      onDragPoint?: (id: string, coords: Vec3) => void;
+      onSelectObject?: (id: string) => void;
+    },
+  ) {
     this.container = container;
+    this.onDragPoint = callbacks?.onDragPoint;
+    this.onSelectObject = callbacks?.onSelectObject;
     this.scene = new THREE.Scene();
 
     const w = container.clientWidth || window.innerWidth;
@@ -67,6 +86,39 @@ export class OxyzBenchScene {
     this.controls.addEventListener('start', () => {
       this.isLerpingCam = false;
     });
+
+    // Persistent 3D Drag Anchor + XYZ TransformControls Gizmo
+    this.dragAnchor = new THREE.Object3D();
+    this.scene.add(this.dragAnchor);
+
+    this.transformControls = new TransformControls(this.camera, this.renderer.domElement);
+    this.transformControls.setMode('translate');
+    this.transformControls.size = 0.72;
+    this.transformControls.translationSnap = 0.5;
+    this.scene.add(this.transformControls.getHelper());
+
+    this.transformControls.addEventListener('dragging-changed', (e) => {
+      this.controls.enabled = !e.value;
+    });
+
+    this.transformControls.addEventListener('objectChange', () => {
+      if (!this.selectedId || !this.onDragPoint) return;
+      const clamp = (v: number) => Math.max(-5, Math.min(5.5, v));
+      const round = (v: number) =>
+        this.snapEnabled ? Math.round(v * 2) / 2 : Math.round(v * 100) / 100;
+      const p = this.dragAnchor.position;
+      const next: Vec3 = {
+        x: round(clamp(p.x)),
+        y: round(clamp(p.y)),
+        z: round(clamp(p.z)),
+      };
+      this.onDragPoint(this.selectedId, next);
+    });
+
+    // 3D Raycast click-to-select
+    const dom = this.renderer.domElement;
+    dom.addEventListener('pointerdown', this.handlePointerDown);
+    dom.addEventListener('pointerup', this.handlePointerUp);
 
     const ambient = new THREE.AmbientLight(0xffffff, 0.85);
     this.scene.add(ambient);
@@ -208,6 +260,36 @@ export class OxyzBenchScene {
     this.scene.add(axisGroup);
   }
 
+  private handlePointerDown = (e: PointerEvent) => {
+    this.pointerDownPos = { x: e.clientX, y: e.clientY };
+  };
+
+  private handlePointerUp = (e: PointerEvent) => {
+    if (this.transformControls.dragging) return;
+    const dx = e.clientX - this.pointerDownPos.x;
+    const dy = e.clientY - this.pointerDownPos.y;
+    if (dx * dx + dy * dy > 25) return; // Ignore camera orbit drags
+
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      -((e.clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hits = this.raycaster.intersectObjects(this.pickableMeshes, false);
+    if (hits.length > 0) {
+      const hitId = hits[0].object.userData?.objId as string | undefined;
+      if (hitId && this.onSelectObject) {
+        this.onSelectObject(hitId);
+      }
+    }
+  };
+
+  public setSnap(enabled: boolean) {
+    this.snapEnabled = enabled;
+    this.transformControls.translationSnap = enabled ? 0.5 : null;
+  }
+
   public setTheme(theme: 'dark' | 'light') {
     if (this.currentTheme === theme) return;
     this.currentTheme = theme;
@@ -256,6 +338,7 @@ export class OxyzBenchScene {
       }
     }
     this.labelAnchors = [];
+    this.pickableMeshes = [];
   }
 
   private toV3(v: Vec3): THREE.Vector3 {
@@ -276,11 +359,31 @@ export class OxyzBenchScene {
     this.dynamicGroup.add(line);
   }
 
-  public update(objects: OxyzObject[], aux: AuxiliaryVisuals | null): OxyzProjectedLabel[] {
-    const key = JSON.stringify({ objects, aux, t: this.currentTheme });
+  public update(
+    objects: OxyzObject[],
+    aux: AuxiliaryVisuals | null,
+    selectedId: string | null = null,
+  ): OxyzProjectedLabel[] {
+    this.selectedId = selectedId;
+    const key = JSON.stringify({ objects, aux, selectedId, t: this.currentTheme });
     if (key !== this.lastKey) {
       this.lastKey = key;
       this.rebuild(objects, aux);
+    }
+
+    // Sync XYZ TransformControls Gizmo to selected Point
+    const selPt = selectedId
+      ? objects.find((o) => o.id === selectedId && o.type === 'point' && o.visible)
+      : undefined;
+    if (selPt && selPt.type === 'point') {
+      if (!this.transformControls.dragging) {
+        this.dragAnchor.position.set(selPt.coords.x, selPt.coords.y, selPt.coords.z);
+      }
+      if (this.transformControls.object !== this.dragAnchor) {
+        this.transformControls.attach(this.dragAnchor);
+      }
+    } else if (this.transformControls.object) {
+      this.transformControls.detach();
     }
 
     if (this.isLerpingCam) {
@@ -306,12 +409,25 @@ export class OxyzBenchScene {
 
       if (obj.type === 'point') {
         const p = this.toV3(obj.coords);
+        const isSel = obj.id === this.selectedId;
         const dot = new THREE.Mesh(
-          new THREE.SphereGeometry(0.13, 18, 18),
+          new THREE.SphereGeometry(isSel ? 0.17 : 0.13, 20, 20),
           new THREE.MeshBasicMaterial({ color: col }),
         );
         dot.position.copy(p);
+        dot.userData.objId = obj.id;
         this.dynamicGroup.add(dot);
+        this.pickableMeshes.push(dot);
+
+        // Subtle selection halo ring
+        if (isSel) {
+          const halo = new THREE.Mesh(
+            new THREE.SphereGeometry(0.25, 18, 18),
+            new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.25 }),
+          );
+          halo.position.copy(p);
+          this.dynamicGroup.add(halo);
+        }
 
         this.labelAnchors.push({
           key: obj.id,
@@ -362,12 +478,14 @@ export class OxyzBenchScene {
           const p1 = m0.clone().addScaledVector(unit, -7.5);
           const p2 = m0.clone().addScaledVector(unit, 7.5);
           const cyl = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.028, 0.028, 15, 10),
+            new THREE.CylinderGeometry(0.032, 0.032, 15, 10),
             new THREE.MeshBasicMaterial({ color: col }),
           );
           cyl.position.copy(m0);
           cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), unit);
+          cyl.userData.objId = obj.id;
           this.dynamicGroup.add(cyl);
+          this.pickableMeshes.push(cyl);
 
           const mDot = new THREE.Mesh(
             new THREE.SphereGeometry(0.09, 14, 14),
@@ -565,6 +683,11 @@ export class OxyzBenchScene {
   }
 
   public dispose() {
+    const dom = this.renderer.domElement;
+    dom.removeEventListener('pointerdown', this.handlePointerDown);
+    dom.removeEventListener('pointerup', this.handlePointerUp);
+    this.transformControls.detach();
+    this.transformControls.dispose();
     this.clearDynamic();
     this.controls.dispose();
     this.renderer.dispose();

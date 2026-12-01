@@ -30,6 +30,7 @@ export interface LineObj extends BaseObj {
   m0: Vec3;
   u: Vec3;
   showDirVec: boolean;
+  fromPoints?: [string, string]; // Dynamic GeoGebra link: line through [idA, idB]
 }
 
 export interface PlaneObj extends BaseObj {
@@ -39,6 +40,7 @@ export interface PlaneObj extends BaseObj {
   c: number;
   d: number;
   showNormal: boolean;
+  fromPoints?: [string, string, string]; // Dynamic GeoGebra link: plane through [idA, idB, idC]
 }
 
 export interface SphereObj extends BaseObj {
@@ -84,6 +86,55 @@ export const vUnit = (a: Vec3): Vec3 => {
   const n = vNorm(a);
   return n > 1e-8 ? vScale(a, 1 / n) : { x: 1, y: 0, z: 0 };
 };
+
+/**
+ * Resolves dynamic GeoGebra-style dependencies:
+ * - Line through 2 points [A, B]: m0 = A, u = B - A
+ * - Plane through 3 points [A, B, C]: n = (B - A) x (C - A), d = -n . A
+ */
+export function resolveDynamicObjects(rawObjects: OxyzObject[]): OxyzObject[] {
+  const pointMap = new Map<string, PointObj>();
+  for (const o of rawObjects) {
+    if (o.type === 'point') pointMap.set(o.id, o);
+  }
+
+  return rawObjects.map((obj) => {
+    if (obj.type === 'line' && obj.fromPoints) {
+      const p1 = pointMap.get(obj.fromPoints[0]);
+      const p2 = pointMap.get(obj.fromPoints[1]);
+      if (p1 && p2) {
+        const u = vSub(p2.coords, p1.coords);
+        return {
+          ...obj,
+          m0: { ...p1.coords },
+          u: vNorm(u) > 1e-5 ? u : { x: 1, y: 0, z: 0 },
+        };
+      }
+    }
+    if (obj.type === 'plane' && obj.fromPoints) {
+      const p1 = pointMap.get(obj.fromPoints[0]);
+      const p2 = pointMap.get(obj.fromPoints[1]);
+      const p3 = pointMap.get(obj.fromPoints[2]);
+      if (p1 && p2 && p3) {
+        const ab = vSub(p2.coords, p1.coords);
+        const ac = vSub(p3.coords, p1.coords);
+        let n = vCross(ab, ac);
+        if (vNorm(n) < 1e-5) {
+          n = { x: 0, y: 0, z: 1 };
+        }
+        const d = -vDot(n, p1.coords);
+        return {
+          ...obj,
+          a: Math.round(n.x * 100) / 100,
+          b: Math.round(n.y * 100) / 100,
+          c: Math.round(n.z * 100) / 100,
+          d: Math.round(d * 100) / 100,
+        };
+      }
+    }
+    return obj;
+  });
+}
 
 function fmtNum(v: number): string {
   const r = Math.round(v * 100) / 100;
@@ -474,7 +525,7 @@ export interface OxyzTemplate {
 export const OXYZ_TEMPLATES: OxyzTemplate[] = [
   {
     key: 'point_plane',
-    label: '1. Điểm A, hộp gióng 3D & Khoảng cách d(A, (P))',
+    label: '1. Kéo thả Điểm A 3D & Khoảng cách d(A, (P))',
     objects: [
       {
         id: 'pA',
@@ -501,8 +552,64 @@ export const OXYZ_TEMPLATES: OxyzTemplate[] = [
     pairIds: ['pA', 'plP'],
   },
   {
+    key: 'dynamic_plane_3pts',
+    label: '2. Mặt phẳng (ABC) động qua 3 điểm & Khoảng cách từ D',
+    objects: [
+      {
+        id: 'pA',
+        type: 'point',
+        name: 'A',
+        color: '#0284c7',
+        visible: true,
+        showGuideBox: false,
+        coords: { x: 3, y: 0, z: 0 },
+      },
+      {
+        id: 'pB',
+        type: 'point',
+        name: 'B',
+        color: '#16a34a',
+        visible: true,
+        showGuideBox: false,
+        coords: { x: 0, y: 3, z: 0 },
+      },
+      {
+        id: 'pC',
+        type: 'point',
+        name: 'C',
+        color: '#9333ea',
+        visible: true,
+        showGuideBox: false,
+        coords: { x: 0, y: 0, z: 3 },
+      },
+      {
+        id: 'pD',
+        type: 'point',
+        name: 'D',
+        color: '#e11d48',
+        visible: true,
+        showGuideBox: true,
+        coords: { x: 3, y: 3, z: 3.5 },
+      },
+      {
+        id: 'plABC',
+        type: 'plane',
+        name: 'ABC',
+        color: '#0284c7',
+        visible: true,
+        showNormal: true,
+        a: 9,
+        b: 9,
+        c: 9,
+        d: -27,
+        fromPoints: ['pA', 'pB', 'pC'],
+      },
+    ],
+    pairIds: ['pD', 'plABC'],
+  },
+  {
     key: 'skew_lines',
-    label: '2. Hai đường thẳng chéo nhau & Đoạn vuông góc chung MN',
+    label: '3. Hai đường thẳng chéo nhau & Đoạn vuông góc chung MN',
     objects: [
       {
         id: 'd1',
@@ -529,7 +636,7 @@ export const OXYZ_TEMPLATES: OxyzTemplate[] = [
   },
   {
     key: 'line_plane',
-    label: '3. Đường thẳng d cắt Mặt phẳng (P) & Góc (d, (P))',
+    label: '4. Đường thẳng d cắt Mặt phẳng (P) & Góc (d, (P))',
     objects: [
       {
         id: 'plP',
@@ -558,7 +665,7 @@ export const OXYZ_TEMPLATES: OxyzTemplate[] = [
   },
   {
     key: 'sphere_plane',
-    label: '4. Mặt cầu (S) cắt Mặt phẳng (P) theo đường tròn (C)',
+    label: '5. Mặt cầu (S) cắt Mặt phẳng (P) theo đường tròn (C)',
     objects: [
       {
         id: 'spS',
@@ -586,7 +693,7 @@ export const OXYZ_TEMPLATES: OxyzTemplate[] = [
   },
   {
     key: 'vectors',
-    label: '5. Tích vô hướng & Tích có hướng hai vectơ u⃗, v⃗',
+    label: '6. Tích vô hướng & Tích có hướng hai vectơ u⃗, v⃗',
     objects: [
       {
         id: 'vu',

@@ -7,6 +7,8 @@ import {
   ChevronUp,
   Eye,
   EyeOff,
+  GitBranch,
+  Magnet,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -27,6 +29,8 @@ import {
   OXYZ_TEMPLATES,
   OxyzObject,
   OxyzObjectType,
+  PointObj,
+  resolveDynamicObjects,
   Vec3,
 } from '../physics/oxyzMath';
 import {
@@ -55,10 +59,11 @@ function loadInitialScene(): { objects: OxyzObject[]; pairIds: [string, string] 
 
 export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal }) => {
   const initial = useMemo(loadInitialScene, []);
-  const [objects, setObjects] = useState<OxyzObject[]>(initial.objects);
+  const [rawObjects, setRawObjects] = useState<OxyzObject[]>(initial.objects);
   const [pairIds, setPairIds] = useState<[string, string]>(initial.pairIds);
   const [expandedId, setExpandedId] = useState<string | null>(initial.objects[0]?.id ?? null);
 
+  const [snapEnabled, setSnapEnabled] = useState(true);
   const [theme, setTheme] = useState<'dark' | 'light'>('light');
   const [presentationMode, setPresentationMode] = useState(false);
   const [showLabels3D, setShowLabels3D] = useState(true);
@@ -67,8 +72,36 @@ export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal }) => {
   const [labels3D, setLabels3D] = useState<OxyzProjectedLabel[]>([]);
   const [sharedCopied, setSharedCopied] = useState(false);
 
+  // Dynamic construction selectors
+  const [dynLinePts, setDynLinePts] = useState<[string, string]>(['', '']);
+  const [dynPlanePts, setDynPlanePts] = useState<[string, string, string]>(['', '', '']);
+
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<OxyzBenchScene | null>(null);
+
+  // Dynamically resolve any 2-point lines and 3-point planes!
+  const objects = useMemo(() => resolveDynamicObjects(rawObjects), [rawObjects]);
+  const pointList = useMemo(
+    () => objects.filter((o): o is PointObj => o.type === 'point'),
+    [objects],
+  );
+
+  // Keep dynamic point dropdown defaults valid
+  useEffect(() => {
+    if (pointList.length >= 2) {
+      setDynLinePts((prev) => [
+        pointList.some((p) => p.id === prev[0]) ? prev[0] : pointList[0].id,
+        pointList.some((p) => p.id === prev[1]) ? prev[1] : pointList[1].id,
+      ]);
+    }
+    if (pointList.length >= 3) {
+      setDynPlanePts((prev) => [
+        pointList.some((p) => p.id === prev[0]) ? prev[0] : pointList[0].id,
+        pointList.some((p) => p.id === prev[1]) ? prev[1] : pointList[1].id,
+        pointList.some((p) => p.id === prev[2]) ? prev[2] : pointList[2].id,
+      ]);
+    }
+  }, [pointList]);
 
   const pairResult = useMemo(() => {
     const o1 = objects.find((o) => o.id === pairIds[0]);
@@ -77,13 +110,31 @@ export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal }) => {
     return analyzePair(o1, o2);
   }, [objects, pairIds]);
 
-  const liveRef = useRef({ objects, aux: pairResult?.visuals ?? null });
-  liveRef.current = { objects, aux: pairResult?.visuals ?? null };
+  const liveRef = useRef({
+    objects,
+    aux: pairResult?.visuals ?? null,
+    selectedId: expandedId,
+  });
+  liveRef.current = {
+    objects,
+    aux: pairResult?.visuals ?? null,
+    selectedId: expandedId,
+  };
 
   useEffect(() => {
     if (!mountRef.current) return;
-    const bench = new OxyzBenchScene(mountRef.current);
+    const bench = new OxyzBenchScene(mountRef.current, {
+      onDragPoint: (id, coords) => {
+        setRawObjects((prev) =>
+          prev.map((o) => (o.id === id && o.type === 'point' ? { ...o, coords } : o)),
+        );
+      },
+      onSelectObject: (id) => {
+        setExpandedId(id);
+      },
+    });
     bench.setTheme(theme);
+    bench.setSnap(snapEnabled);
     sceneRef.current = bench;
 
     const onResize = () => bench.resize();
@@ -91,7 +142,11 @@ export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal }) => {
 
     let rafId = 0;
     const loop = () => {
-      const projected = bench.update(liveRef.current.objects, liveRef.current.aux);
+      const projected = bench.update(
+        liveRef.current.objects,
+        liveRef.current.aux,
+        liveRef.current.selectedId,
+      );
       setLabels3D(projected);
       rafId = requestAnimationFrame(loop);
     };
@@ -110,18 +165,23 @@ export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal }) => {
   }, [theme]);
 
   useEffect(() => {
+    sceneRef.current?.setSnap(snapEnabled);
+  }, [snapEnabled]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT') return;
       if (e.key === 'h' || e.key === 'H') setIsCollapsed((c) => !c);
+      else if (e.key === 'Escape') setExpandedId(null);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
   const addObject = (type: OxyzObjectType) => {
-    const idx = objects.filter((o) => o.type === type).length + 1;
-    const color = PALETTE[objects.length % PALETTE.length];
+    const idx = rawObjects.filter((o) => o.type === type).length + 1;
+    const color = PALETTE[rawObjects.length % PALETTE.length];
     const id = `${type}_${Date.now()}`;
     let newObj: OxyzObject;
 
@@ -185,7 +245,7 @@ export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal }) => {
       };
     }
 
-    setObjects((prev) => {
+    setRawObjects((prev) => {
       const next = [...prev, newObj];
       if (next.length >= 2) {
         setPairIds([next[next.length - 2].id, newObj.id]);
@@ -195,22 +255,67 @@ export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal }) => {
     setExpandedId(id);
   };
 
+  const constructDynamicLine = () => {
+    const p1 = pointList.find((p) => p.id === dynLinePts[0]);
+    const p2 = pointList.find((p) => p.id === dynLinePts[1]);
+    if (!p1 || !p2 || p1.id === p2.id) return;
+    const id = `line_dyn_${Date.now()}`;
+    const newLine: OxyzObject = {
+      id,
+      type: 'line',
+      name: `${p1.name}${p2.name}`,
+      color: PALETTE[rawObjects.length % PALETTE.length],
+      visible: true,
+      showDirVec: true,
+      m0: { ...p1.coords },
+      u: { x: 1, y: 0, z: 0 },
+      fromPoints: [p1.id, p2.id],
+    };
+    setRawObjects((prev) => [...prev, newLine]);
+    setExpandedId(p1.id); // Select p1 so user can immediately drag it with 3D Gizmo!
+  };
+
+  const constructDynamicPlane = () => {
+    const p1 = pointList.find((p) => p.id === dynPlanePts[0]);
+    const p2 = pointList.find((p) => p.id === dynPlanePts[1]);
+    const p3 = pointList.find((p) => p.id === dynPlanePts[2]);
+    if (!p1 || !p2 || !p3) return;
+    if (new Set([p1.id, p2.id, p3.id]).size < 3) return;
+    const id = `plane_dyn_${Date.now()}`;
+    const newPlane: OxyzObject = {
+      id,
+      type: 'plane',
+      name: `${p1.name}${p2.name}${p3.name}`,
+      color: PALETTE[rawObjects.length % PALETTE.length],
+      visible: true,
+      showNormal: true,
+      a: 0,
+      b: 0,
+      c: 1,
+      d: 0,
+      fromPoints: [p1.id, p2.id, p3.id],
+    };
+    setRawObjects((prev) => [...prev, newPlane]);
+    setExpandedId(p1.id); // Attach Gizmo to p1 so user can drag immediately!
+  };
+
   const updateObj = (id: string, patch: Partial<OxyzObject>) => {
-    setObjects((prev) => prev.map((o) => (o.id === id ? ({ ...o, ...patch } as OxyzObject) : o)));
+    setRawObjects((prev) => prev.map((o) => (o.id === id ? ({ ...o, ...patch } as OxyzObject) : o)));
   };
 
   const deleteObj = (id: string) => {
-    setObjects((prev) => {
+    setRawObjects((prev) => {
       const next = prev.filter((o) => o.id !== id);
       if (pairIds[0] === id || pairIds[1] === id) {
         setPairIds([next[0]?.id ?? '', next[1]?.id ?? '']);
       }
       return next;
     });
+    if (expandedId === id) setExpandedId(null);
   };
 
   const handleShare = () => {
-    const encoded = encodeOxyzScene(objects, pairIds);
+    const encoded = encodeOxyzScene(rawObjects, pairIds);
     const url = `${window.location.origin}${window.location.pathname}?lab=oxyz&s=${encoded}`;
     window.history.replaceState(null, '', `?lab=oxyz&s=${encoded}`);
     navigator.clipboard?.writeText(url).catch(() => {});
@@ -252,7 +357,7 @@ export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal }) => {
             <span className={`text-[10px] font-mono ${mutedText}`}>{axis}:</span>
             <input
               type="number"
-              step={0.5}
+              step={snapEnabled ? 0.5 : 0.1}
               value={val[axis]}
               onChange={(e) => onChange({ ...val, [axis]: Number(e.target.value) })}
               className={`w-full rounded border px-1.5 py-1 text-xs font-mono outline-none ${inputCls}`}
@@ -293,12 +398,27 @@ export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal }) => {
           </button>
 
           <span className="text-sm font-extrabold tracking-tight">Studio Hình học Oxyz 3D</span>
-          <span className="hidden md:inline-block rounded-full bg-purple-500/15 px-2 py-0.5 text-[10px] font-bold text-purple-500 border border-purple-500/25">
-            Chuẩn SGK (Oz ↑)
+          <span className="hidden lg:inline-block rounded-full bg-purple-500/15 px-2 py-0.5 text-[10px] font-bold text-purple-600 border border-purple-500/25">
+            Kéo thả 3D Động · Oz ↑
           </span>
         </div>
 
         <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => setSnapEnabled((s) => !s)}
+            className={`hidden sm:flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+              snapEnabled
+                ? 'border-emerald-500 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                : isLight
+                  ? 'border-slate-200 bg-white text-slate-600'
+                  : 'border-slate-700 bg-slate-900 text-slate-400'
+            }`}
+            title="Bắt điểm làm tròn 0.5 khi kéo mũi tên 3D"
+          >
+            <Magnet className="h-3.5 w-3.5" />
+            Bắt 0.5
+          </button>
+
           <button
             onClick={() => setShowLabels3D((s) => !s)}
             className={`hidden sm:flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
@@ -428,9 +548,10 @@ export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal }) => {
               const tpl = OXYZ_TEMPLATES.find((t) => t.key === e.target.value);
               if (tpl) {
                 const cloned = structuredClone(tpl.objects);
-                setObjects(cloned);
+                setRawObjects(cloned);
                 setPairIds([...tpl.pairIds]);
-                setExpandedId(cloned[0]?.id ?? null);
+                const firstPt = cloned.find((o) => o.type === 'point') ?? cloned[0];
+                setExpandedId(firstPt?.id ?? null);
               }
             }}
             className={`w-full rounded-lg border px-2.5 py-1.5 text-xs font-medium outline-none ${inputCls}`}
@@ -443,10 +564,10 @@ export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal }) => {
           </select>
         </div>
 
-        {/* 2. Quick Add Objects Toolbar (GeoGebra style) */}
-        <div className={`rounded-xl border p-2.5 space-y-2 ${cardBg}`}>
+        {/* 2. Quick Add Objects + Dynamic Constructions */}
+        <div className={`rounded-xl border p-2.5 space-y-2.5 ${cardBg}`}>
           <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedText}`}>
-            + Thêm đối tượng vào không gian Oxyz
+            + Thêm đối tượng tự do
           </div>
           <div className="grid grid-cols-3 gap-1.5">
             {([
@@ -470,22 +591,102 @@ export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal }) => {
               </button>
             ))}
           </div>
+
+          {/* Dynamic Geometric Constructions through Points */}
+          {pointList.length >= 2 && (
+            <div className={`pt-2 border-t space-y-2 ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
+              <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-sky-600 dark:text-sky-400">
+                <GitBranch className="h-3 w-3" />
+                Dựng hình Động qua các Điểm
+              </div>
+
+              {/* Dynamic Line through 2 points */}
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={dynLinePts[0]}
+                  onChange={(e) => setDynLinePts([e.target.value, dynLinePts[1]])}
+                  className={`w-14 rounded border px-1.5 py-1 text-xs font-bold outline-none ${inputCls}`}
+                >
+                  {pointList.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+                <select
+                  value={dynLinePts[1]}
+                  onChange={(e) => setDynLinePts([dynLinePts[0], e.target.value])}
+                  className={`w-14 rounded border px-1.5 py-1 text-xs font-bold outline-none ${inputCls}`}
+                >
+                  {pointList.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+                <button
+                  onClick={constructDynamicLine}
+                  disabled={dynLinePts[0] === dynLinePts[1]}
+                  className="flex-1 rounded-lg bg-sky-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-sky-500 disabled:opacity-40 transition"
+                >
+                  + Đường qua 2 điểm
+                </button>
+              </div>
+
+              {/* Dynamic Plane through 3 points */}
+              {pointList.length >= 3 && (
+                <div className="flex items-center gap-1">
+                  {([0, 1, 2] as const).map((idx) => (
+                    <select
+                      key={idx}
+                      value={dynPlanePts[idx]}
+                      onChange={(e) => {
+                        const next = [...dynPlanePts] as [string, string, string];
+                        next[idx] = e.target.value;
+                        setDynPlanePts(next);
+                      }}
+                      className={`w-12 rounded border px-1 py-1 text-xs font-bold outline-none ${inputCls}`}
+                    >
+                      {pointList.map((p) => (
+                        <option key={p.id} value={p.id}>{p.name}</option>
+                      ))}
+                    </select>
+                  ))}
+                  <button
+                    onClick={constructDynamicPlane}
+                    disabled={new Set(dynPlanePts).size < 3}
+                    className="flex-1 rounded-lg bg-purple-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-purple-500 disabled:opacity-40 transition"
+                  >
+                    + Mặt qua 3 điểm
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* 3. Algebra Object List */}
         <div className="space-y-2">
-          <div className={`text-[10px] font-bold uppercase tracking-wider px-1 ${mutedText}`}>
-            Danh sách Đại số ({objects.length} đối tượng)
+          <div className="flex items-center justify-between px-1">
+            <span className={`text-[10px] font-bold uppercase tracking-wider ${mutedText}`}>
+              Danh sách Đại số ({objects.length} đối tượng)
+            </span>
+            <span className="text-[10px] text-sky-600 dark:text-sky-400 font-medium">
+              Nhấp Điểm để hiện trục kéo 3D
+            </span>
           </div>
 
           {objects.map((obj) => {
             const isExp = expandedId === obj.id;
+            const isDynamic =
+              (obj.type === 'line' && Boolean(obj.fromPoints)) ||
+              (obj.type === 'plane' && Boolean(obj.fromPoints));
             return (
               <div
                 key={obj.id}
                 className={`rounded-xl border transition ${
-                  isLight ? 'bg-white border-slate-200' : 'bg-slate-900/90 border-slate-800'
-                }`}
+                  isExp
+                    ? 'border-sky-400 ring-1 ring-sky-400/30'
+                    : isLight
+                      ? 'bg-white border-slate-200'
+                      : 'bg-slate-900/90 border-slate-800'
+                } ${isLight ? 'bg-white' : 'bg-slate-900/90'}`}
               >
                 <div className="flex items-center justify-between px-2.5 py-2 gap-1.5">
                   <button
@@ -509,6 +710,12 @@ export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal }) => {
                     <MathTex tex={formatObjectTex(obj)} />
                   </div>
 
+                  {isDynamic && (
+                    <span className="rounded bg-purple-500/15 px-1.5 py-0.5 text-[9px] font-bold text-purple-600 dark:text-purple-300">
+                      Động
+                    </span>
+                  )}
+
                   <button
                     onClick={() => setExpandedId(isExp ? null : obj.id)}
                     className={`p-1 rounded ${mutedText}`}
@@ -529,7 +736,7 @@ export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal }) => {
                   <div className={`border-t px-3 py-2.5 space-y-2 text-xs ${isLight ? 'border-slate-100 bg-slate-50/70' : 'border-slate-800 bg-slate-950/50'}`}>
                     {obj.type === 'point' && (
                       <>
-                        {renderVec3Inputs('Tọa độ điểm (x; y; z)', obj.coords, (coords) =>
+                        {renderVec3Inputs('Tọa độ điểm (hoặc kéo trực tiếp mũi tên XYZ trên hình 3D)', obj.coords, (coords) =>
                           updateObj(obj.id, { coords }),
                         )}
                         <label className="flex items-center gap-2 text-[11px] cursor-pointer">
@@ -557,11 +764,19 @@ export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal }) => {
 
                     {obj.type === 'line' && (
                       <>
-                        {renderVec3Inputs('Điểm đi qua M₀(x₀; y₀; z₀)', obj.m0, (m0) =>
-                          updateObj(obj.id, { m0 }),
-                        )}
-                        {renderVec3Inputs('Vectơ chỉ phương u⃗(a; b; c)', obj.u, (u) =>
-                          updateObj(obj.id, { u }),
+                        {obj.fromPoints ? (
+                          <div className={`text-[11px] ${mutedText}`}>
+                            Đường thẳng liên kết động qua 2 điểm — hãy kéo điểm gốc trên không gian 3D để quan sát sự thay đổi!
+                          </div>
+                        ) : (
+                          <>
+                            {renderVec3Inputs('Điểm đi qua M₀(x₀; y₀; z₀)', obj.m0, (m0) =>
+                              updateObj(obj.id, { m0 }),
+                            )}
+                            {renderVec3Inputs('Vectơ chỉ phương u⃗(a; b; c)', obj.u, (u) =>
+                              updateObj(obj.id, { u }),
+                            )}
+                          </>
                         )}
                         <label className="flex items-center gap-2 text-[11px] cursor-pointer">
                           <input
@@ -577,23 +792,31 @@ export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal }) => {
 
                     {obj.type === 'plane' && (
                       <>
-                        <div className={`text-[10px] font-semibold ${mutedText}`}>
-                          Hệ số A, B, C, D của Ax + By + Cz + D = 0
-                        </div>
-                        <div className="grid grid-cols-4 gap-1.5">
-                          {(['a', 'b', 'c', 'd'] as const).map((k) => (
-                            <div key={k}>
-                              <span className={`block text-[10px] uppercase font-mono ${mutedText}`}>{k}</span>
-                              <input
-                                type="number"
-                                step={0.5}
-                                value={obj[k]}
-                                onChange={(e) => updateObj(obj.id, { [k]: Number(e.target.value) })}
-                                className={`w-full rounded border px-1.5 py-1 text-xs font-mono outline-none ${inputCls}`}
-                              />
+                        {obj.fromPoints ? (
+                          <div className={`text-[11px] ${mutedText}`}>
+                            Mặt phẳng liên kết động qua 3 điểm — hãy chọn và kéo bất kỳ điểm nào trong 3 điểm trên không gian 3D!
+                          </div>
+                        ) : (
+                          <>
+                            <div className={`text-[10px] font-semibold ${mutedText}`}>
+                              Hệ số A, B, C, D của Ax + By + Cz + D = 0
                             </div>
-                          ))}
-                        </div>
+                            <div className="grid grid-cols-4 gap-1.5">
+                              {(['a', 'b', 'c', 'd'] as const).map((k) => (
+                                <div key={k}>
+                                  <span className={`block text-[10px] uppercase font-mono ${mutedText}`}>{k}</span>
+                                  <input
+                                    type="number"
+                                    step={0.5}
+                                    value={obj[k]}
+                                    onChange={(e) => updateObj(obj.id, { [k]: Number(e.target.value) })}
+                                    className={`w-full rounded border px-1.5 py-1 text-xs font-mono outline-none ${inputCls}`}
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                          </>
+                        )}
                         <label className="flex items-center gap-2 text-[11px] cursor-pointer">
                           <input
                             type="checkbox"
@@ -729,8 +952,10 @@ export const OxyzLabView: React.FC<OxyzLabViewProps> = ({ onBackToPortal }) => {
         <button
           onClick={() => {
             const tpl = OXYZ_TEMPLATES[0];
-            setObjects(structuredClone(tpl.objects));
+            const cloned = structuredClone(tpl.objects);
+            setRawObjects(cloned);
             setPairIds([...tpl.pairIds]);
+            setExpandedId(cloned[0]?.id ?? null);
             setCameraPreset('sgk3d');
             sceneRef.current?.setCameraPreset('sgk3d');
           }}

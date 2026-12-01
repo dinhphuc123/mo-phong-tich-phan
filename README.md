@@ -54,3 +54,5 @@ npm run build
 ```
 
 Kho lưu trữ đã cấu hình sẵn workflow tại `.github/workflows/deploy.yml` để tự động triển khai lên **GitHub Pages** khi đẩy mã nguồn lên nhánh `main`.
+
+Trước lần triển khai đầu tiên, người quản trị cần mở **Settings → Pages**, chọn **GitHub Actions** trong **Build and deployment → Source** để bật GitHub Pages. Sau đó chạy lại workflow thất bại trong tab **Actions** hoặc đẩy thay đổi lên `main`.
